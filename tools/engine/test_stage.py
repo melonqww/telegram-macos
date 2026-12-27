@@ -587,6 +587,55 @@ class PublicSourcesTests(unittest.TestCase):
 
 
 class GeneratedTests(FolderTests):
+    def test_windows_names_the_missing_linker_before_regenerating(self):
+        for stale in (False, True):
+            with self.subTest(stale=stale):
+                cache = self.root / str(stale)
+                cache.mkdir()
+                if stale:
+                    self.put(f"{stale}/generated.stamp", b"old stamp")
+                    self.put(f"{stale}/generated/core.c", b"old output")
+                with patch("platform.system", return_value="Windows"), patch("shutil.which", return_value=None), \
+                        patch.object(generated, "flat_serialization") as flat, patch.object(generated, "SyncCore") as core:
+                    with self.assertRaises(SystemExit) as refused:
+                        generated.generated_sources(self.root, cache)
+                    flat.assert_not_called()
+                    core.assert_not_called()
+                self.assertIn("link.exe is not on PATH", str(refused.exception))
+                self.assertIn("Developer PowerShell", str(refused.exception))
+                self.assertEqual(files.listed(cache), {"generated.stamp", "generated/core.c"} if stale else set())
+                if stale:
+                    self.assertEqual((cache / "generated.stamp").read_bytes(), b"old stamp")
+                    self.assertEqual((cache / "generated/core.c").read_bytes(), b"old output")
+
+    def test_windows_reuses_generated_sources_without_the_linker(self):
+        cache = self.root / "cache"
+        cache.mkdir()
+        with patch("platform.system", return_value="Windows"), patch("shutil.which", return_value="link.exe") as which, \
+                patch.object(generated, "flat_serialization") as flat, patch.object(generated, "SyncCore") as core:
+            core.return_value.generate.side_effect = lambda output: (output / "core.c").write_bytes(b"core")
+            output = generated.generated_sources(self.root, cache)
+            which.assert_called_once_with("link.exe")
+            which.reset_mock()
+            which.return_value = None
+            self.assertEqual(generated.generated_sources(self.root, cache), output)
+            which.assert_not_called()
+            flat.assert_called_once()
+            core.assert_called_once()
+            self.assertEqual((output / "core.c").read_bytes(), b"core")
+
+    def test_other_systems_do_not_need_the_windows_linker(self):
+        for system in ("Linux", "Darwin"):
+            with self.subTest(system=system):
+                cache = self.root / system
+                cache.mkdir()
+                with patch("platform.system", return_value=system), patch("shutil.which", return_value=None) as which, \
+                        patch.object(generated, "flat_serialization") as flat, patch.object(generated, "SyncCore") as core:
+                    generated.generated_sources(self.root, cache)
+                    which.assert_not_called()
+                    flat.assert_called_once()
+                    core.assert_called_once()
+
     def test_missing_outputs_invalidate_the_generated_sources_cache(self):
         cache = self.root / "cache"
         cache.mkdir()
@@ -600,7 +649,7 @@ class GeneratedTests(FolderTests):
         def flat(models, cache, output):
             (output / "Model_generated.swift").write_bytes(b"flat")
 
-        with patch.object(generated, "flat_serialization", flat), patch.object(generated, "SyncCore") as core:
+        with patch("shutil.which", return_value="link.exe"), patch.object(generated, "flat_serialization", flat), patch.object(generated, "SyncCore") as core:
             core.return_value.generate.side_effect = generate
             output = generated.generated_sources(self.root, cache)
             generated.generated_sources(self.root, cache)
@@ -627,7 +676,7 @@ class GeneratedTests(FolderTests):
         def generate(output):
             (output / "Core.swift").write_bytes(b"core")
 
-        with patch.object(generated, "flat_serialization", flat), patch.object(generated, "SyncCore") as core:
+        with patch("shutil.which", return_value="link.exe"), patch.object(generated, "flat_serialization", flat), patch.object(generated, "SyncCore") as core:
             core.return_value.generate.side_effect = generate
             output = generated.generated_sources(self.root, cache)
             path = output / "Core.swift"
