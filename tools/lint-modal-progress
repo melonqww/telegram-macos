@@ -122,8 +122,7 @@ def main(argv):
         json.dump({"total": total, "allowed": 0, "files": len(uses),
                    "patterns": {name: {"uses": count} for name, count in totals.items()},
                    "uses": [{"path": path, "pattern": name, "line": number}
-                            for path in sorted(uses)
-                            for name in sorted(uses[path])
+                            for path in sorted(uses) for name in sorted(uses[path])
                             for number, _ in sorted(set(uses[path][name]))],
                    "hint": HINT, "seconds": round(seconds, 3)}, sys.stdout, indent=2)
         print()
